@@ -1,0 +1,119 @@
+# Throwaway check, safe to delete.
+# Does a file staged in artifacts/ survive the later download-artifact step?
+name: artifact-staging-check
+
+on:
+  push:
+    branches:
+      - tmp/artifact-staging-check
+
+permissions: {}
+
+jobs:
+  # Stands in for the plan and build jobs
+  seed:
+    runs-on: ubuntu-22.04
+    steps:
+      - run: |
+          mkdir plan build
+          echo plan > plan/plan-dist-manifest.json
+          echo app > build/app.tar.xz
+          echo global > build/global-dist-manifest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-plan-dist-manifest
+          path: plan/
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-build-global
+          path: build/
+          retention-days: 1
+
+  host:
+    needs: seed
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Write the manifest
+        run: echo '{"announcement_tag":"v0.0.0"}' > dist-manifest.json
+
+      # A: control. Nothing staged and the manifest not uploaded yet.
+      - name: "A: download"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: "A: without staging, the manifest is absent"
+        run: |
+          rm -f artifacts/*-dist-manifest.json
+          ls -l artifacts
+          test -f artifacts/app.tar.xz
+          test ! -e artifacts/dist-manifest.json
+          rm -rf artifacts
+
+      # B: staged, and the download cannot include the manifest
+      - name: "B: stage"
+        run: |
+          mkdir -p artifacts
+          cp dist-manifest.json artifacts/dist-manifest.json
+      - name: "B: download that misses the manifest"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: "B: the staged copy survived"
+        run: |
+          rm -f artifacts/*-dist-manifest.json
+          ls -l artifacts
+          test -f artifacts/app.tar.xz
+          cmp dist-manifest.json artifacts/dist-manifest.json
+          rm -rf artifacts
+
+      # C: same order as the generated host job
+      - name: "C: stage"
+        run: |
+          mkdir -p artifacts
+          cp dist-manifest.json artifacts/dist-manifest.json
+      - name: "C: upload the manifest"
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-dist-manifest
+          path: dist-manifest.json
+          retention-days: 1
+      - name: "C: download straight away"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: "C: the manifest is there"
+        run: |
+          rm -f artifacts/*-dist-manifest.json
+          ls -l artifacts
+          test -f artifacts/app.tar.xz
+          cmp dist-manifest.json artifacts/dist-manifest.json
+
+  # D: a later job, so the download includes the manifest over the staged copy
+  listed:
+    needs: host
+    runs-on: ubuntu-22.04
+    steps:
+      - name: "D: stage"
+        run: |
+          echo '{"announcement_tag":"v0.0.0"}' > dist-manifest.json
+          mkdir -p artifacts
+          cp dist-manifest.json artifacts/dist-manifest.json
+      - name: "D: download that includes the manifest"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: "D: the manifest is intact"
+        run: |
+          rm -f artifacts/*-dist-manifest.json
+          ls -l artifacts
+          test -f artifacts/app.tar.xz
+          cmp dist-manifest.json artifacts/dist-manifest.json
